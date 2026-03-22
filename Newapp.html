@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CVV2 Calculator</title>
+  <style>
+    body { background:#111; color:#eee; font-family:monospace; max-width:480px; margin:40px auto; padding:16px; }
+    h2 { color:#0f0; }
+    label { display:block; margin-top:12px; font-size:13px; color:#aaa; }
+    input, select { width:100%; padding:8px; background:#222; color:#eee; border:1px solid #444; border-radius:4px; font-family:monospace; box-sizing:border-box; margin-top:4px; }
+    button { margin-top:16px; width:100%; padding:10px; background:#0f0; color:#000; font-weight:bold; border:none; border-radius:4px; cursor:pointer; font-size:15px; }
+    #result { margin-top:20px; font-size:28px; font-weight:bold; color:#0f0; text-align:center; letter-spacing:8px; }
+    #error { color:#f44; margin-top:10px; font-size:13px; }
+  </style>
+</head>
+<body>
+  <h2>// CVV2 Calculator</h2>
+
+  <label>PAN (digits only)</label>
+  <input id="pan" type="text" maxlength="19" placeholder="4123456789012345">
+
+  <label>Expiry (YYMM)</label>
+  <input id="expiry" type="text" maxlength="4" placeholder="1225">
+
+  <label>Service Code</label>
+  <select id="service">
+    <option value="000">000 – CVV2/CVC2 (card-not-present)</option>
+    <option value="101">101 – International, no restrictions</option>
+    <option value="121">121 – International magstripe, online auth</option>
+    <option value="201">201 – International chip, normal auth</option>
+    <option value="206">206 – International chip, PIN if available</option>
+    <option value="220">220 – International chip, PIN required</option>
+    <option value="221">221 – International chip, online auth</option>
+    <option value="502">502 – National, goods/services only</option>
+    <option value="521">521 – National chip, online auth</option>
+    <option value="702">702 – Private label, PIN if available</option>
+  </select>
+
+  <label>CVK (32 hex characters)</label>
+  <input id="cvk" type="password" maxlength="32" placeholder="0123456789ABCDEFFEDCBA9876543210">
+  <small style="color:#666">Toggle: <a href="#" onclick="toggleCVK()" style="color:#0f0">show/hide</a></small>
+
+  <button onclick="calculate()">Calculate CVV2</button>
+
+  <div id="error"></div>
+  <div id="result"></div>
+
+  <script>
+// ---- DES Tables ----
+const IP  = [58,50,42,34,26,18,10,2,60,52,44,36,28,20,12,4,62,54,46,38,30,22,14,6,64,56,48,40,32,24,16,8,57,49,41,33,25,17,9,1,59,51,43,35,27,19,11,3,61,53,45,37,29,21,13,5,63,55,47,39,31,23,15,7]
+const FP  = [40,8,48,16,56,24,64,32,39,7,47,15,55,23,63,31,38,6,46,14,54,22,62,30,37,5,45,13,53,21,61,29,36,4,44,12,52,20,60,28,35,3,43,11,51,19,59,27,34,2,42,10,50,18,58,26,33,1,41,9,49,17,57,25]
+const E   = [32,1,2,3,4,5,4,5,6,7,8,9,8,9,10,11,12,13,12,13,14,15,16,17,16,17,18,19,20,21,20,21,22,23,24,25,24,25,26,27,28,29,28,29,30,31,32,1]
+const P   = [16,7,20,21,29,12,28,17,1,15,23,26,5,18,31,10,2,8,24,14,32,27,3,9,19,13,30,6,22,11,4,25]
+const PC1 = [57,49,41,33,25,17,9,1,58,50,42,34,26,18,10,2,59,51,43,35,27,19,11,3,60,52,44,36,63,55,47,39,31,23,15,7,62,54,46,38,30,22,14,6,61,53,45,37,29,21,13,5,28,20,12,4]
+const PC2 = [14,17,11,24,1,5,3,28,15,6,21,10,23,19,12,4,26,8,16,7,27,20,13,2,41,52,31,37,47,55,30,40,51,45,33,48,44,49,39,56,34,53,46,42,50,36,29,32]
+const S   = [
+  [[14,4,13,1,2,15,11,8,3,10,6,12,5,9,0,7],[0,15,7,4,14,2,13,1,10,6,12,11,9,5,3,8],[4,1,14,8,13,6,2,11,15,12,9,7,3,10,5,0],[15,12,8,2,4,9,1,7,5,11,3,14,10,0,6,13]],
+  [[15,1,8,14,6,11,3,4,9,7,2,13,12,0,5,10],[3,13,4,7,15,2,8,14,12,0,1,10,6,9,11,5],[0,14,7,11,10,4,13,1,5,8,12,6,9,3,2,15],[13,8,10,1,3,15,4,2,11,6,7,12,0,5,14,9]],
+  [[10,0,9,14,6,3,15,5,1,13,12,7,11,4,2,8],[13,7,0,9,3,4,6,10,2,8,5,14,12,11,15,1],[13,6,4,9,8,15,3,0,11,1,2,12,5,10,14,7],[1,10,13,0,6,9,8,7,4,15,14,3,11,5,2,12]],
+  [[7,13,14,3,0,6,9,10,1,2,8,5,11,12,4,15],[13,8,11,5,6,15,0,3,4,7,2,12,1,10,14,9],[10,6,9,0,12,11,7,13,15,1,3,14,5,2,8,4],[3,15,0,6,10,1,13,8,9,4,5,11,12,7,2,14]],
+  [[2,12,4,1,7,10,11,6,8,5,3,15,13,0,14,9],[14,11,2,12,4,7,13,1,5,0,15,10,3,9,8,6],[4,2,1,11,10,13,7,8,15,9,12,5,6,3,0,14],[11,8,12,7,1,14,2,13,6,15,0,9,10,4,5,3]],
+  [[12,1,10,15,9,2,6,8,0,13,3,4,14,7,5,11],[10,15,4,2,7,12,9,5,6,1,13,14,0,11,3,8],[9,14,15,5,2,8,12,3,7,0,4,10,1,13,11,6],[4,3,2,12,9,5,15,10,11,14,1,7,6,0,8,13]],
+  [[4,11,2,14,15,0,8,13,3,12,9,7,5,10,6,1],[13,0,11,7,4,9,1,10,14,3,5,12,2,15,8,6],[1,4,11,13,12,3,7,14,10,15,6,8,0,5,9,2],[6,11,13,8,1,4,10,7,9,5,0,15,14,2,3,12]],
+  [[13,2,8,4,6,15,11,1,10,9,3,14,5,0,12,7],[1,15,13,8,10,3,7,4,12,5,6,11,0,14,9,2],[7,11,4,1,9,12,14,2,0,6,10,13,15,3,5,8],[2,1,14,7,4,10,8,13,15,12,9,0,3,5,6,11]]
+]
+const SHIFTS = [1,1,2,2,2,2,2,2,1,2,2,2,2,2,2,1]
+
+// ---- Helper: bit manipulation ----
+function getBit(bytes, pos) {
+  pos--
+  return (bytes[Math.floor(pos/8)] >> (7 - pos%8)) & 1
+}
+function setBit(bytes, pos, val) {
+  pos--
+  if (val) bytes[Math.floor(pos/8)] |= (1 << (7 - pos%8))
+  else     bytes[Math.floor(pos/8)] &= ~(1 << (7 - pos%8))
+}
+function permute(input, table, outBits) {
+  const out = new Uint8Array(Math.ceil(outBits/8))
+  for (let i = 0; i < table.length; i++) setBit(out, i+1, getBit(input, table[i]))
+  return out
+}
+function rotateLeft28(half, n) {
+  const bits = []
+  for (let i = 1; i <= 28; i++) bits.push(getBit(half, i))
+  const rotated = bits.slice(n).concat(bits.slice(0, n))
+  const out = new Uint8Array(4)
+  for (let i = 0; i < 28; i++) setBit(out, i+1, rotated[i])
+  return out
+}
+function xorBytes(a, b) { return a.map((v,i) => v ^ b[i]) }
+
+// ---- Key schedule ----
+function generateSubkeys(key) {
+  const kp   = permute(key, PC1, 56)
+  let C = new Uint8Array(4), D = new Uint8Array(4)
+  for (let i = 1; i <= 28; i++) setBit(C, i, getBit(kp, i))
+  for (let i = 1; i <= 28; i++) setBit(D, i, getBit(kp, i+28))
+  const subkeys = []
+  for (let round = 0; round < 16; round++) {
+    C = rotateLeft28(C, SHIFTS[round])
+    D = rotateLeft28(D, SHIFTS[round])
+    const CD = new Uint8Array(7)
+    for (let i = 1; i <= 28; i++) setBit(CD, i,    getBit(C, i))
+    for (let i = 1; i <= 28; i++) setBit(CD, i+28, getBit(D, i))
+    subkeys.push(permute(CD, PC2, 48))
+  }
+  return subkeys
+}
+
+// ---- DES F function ----
+function f(R, K) {
+  const ER  = permute(R, E, 48)
+  const xd  = xorBytes(ER, K)
+  const sout = new Uint8Array(4)
+  for (let s = 0; s < 8; s++) {
+    const base = s * 6
+    const row  = (getBit(xd, base+1) << 1) | getBit(xd, base+6)
+    const col  = (getBit(xd, base+2) << 3) | (getBit(xd, base+3) << 2) | (getBit(xd, base+4) << 1) | getBit(xd, base+5)
+    const val  = S[s][row][col]
+    for (let b = 0; b < 4; b++) setBit(sout, s*4+b+1, (val >> (3-b)) & 1)
+  }
+  return permute(sout, P, 32)
+}
+
+// ---- DES encrypt/decrypt ----
+function desOp(block, key, encrypt) {
+  const subkeys = generateSubkeys(key)
+  if (!encrypt) subkeys.reverse()
+  const ip = permute(block, IP, 64)
+  let L = ip.slice(0,4), R = ip.slice(4,8)
+  for (let i = 0; i < 16; i++) {
+    const newR = xorBytes(L, f(R, subkeys[i]))
+    L = R; R = newR
+  }
+  const preout = new Uint8Array(8)
+  for (let i = 1; i <= 32; i++) setBit(preout, i,    getBit(R, i))
+  for (let i = 1; i <= 32; i++) setBit(preout, i+32, getBit(L, i))
+  return permute(preout, FP, 64)
+}
+function desEncrypt(block, key) { return desOp(block, key, true)  }
+function desDecrypt(block, key) { return desOp(block, key, false) }
+
+// ---- 3DES (2-key: EDE) ----
+function des3(data, key) {
+  const k1 = key.slice(0,8), k2 = key.slice(8,16)
+  return desEncrypt(desDecrypt(desEncrypt(data, k1), k2), k1)
+}
+
+// ---- CVV2 Helpers ----
+function hexToBytes(h) { return new Uint8Array(h.match(/../g).map(x => parseInt(x,16))) }
+function bytesToHex(b) { return Array.from(b).map(x => x.toString(16).padStart(2,'0')).join('') }
+function pad32(s)      { return s.padStart(32,'0') }
+function bcd(s) {
+  const b = []
+  for (let i = 0; i < s.length; i += 2)
+    b.push((parseInt(s[i]) << 4) | parseInt(s[i+1]))
+  return new Uint8Array(b)
+}
+
+// ---- CVV2 Calculation ----
+function calculate() {
+  const pan     = document.getElementById('pan').value.trim().replace(/[\s-]/g,'')
+  const expiry  = document.getElementById('expiry').value.trim()
+  const service = document.getElementById('service').value
+  const cvk     = document.getElementById('cvk').value.trim().toUpperCase()
+  const err     = document.getElementById('error')
+  const res     = document.getElementById('result')
+  err.textContent = ''
+  res.textContent = ''
+
+  if (!/^\d{12,19}$/.test(pan))     return void(err.textContent = 'PAN must be 12-19 digits')
+  if (!/^\d{4}$/.test(expiry))      return void(err.textContent = 'Expiry must be YYMM (4 digits)')
+  if (!/^[0-9A-F]{32}$/.test(cvk)) return void(err.textContent = 'CVK must be 32 hex characters')
+
+  const input = pad32(pan + expiry + service)
+  const block = bcd(input)
+  const ct    = des3(block, hexToBytes(cvk))
+  const dec   = BigInt('0x' + bytesToHex(ct)).toString(10)
+  res.textContent = dec.substring(0,3).padStart(3,'0')
+}
+
+function toggleCVK() {
+  const f = document.getElementById('cvk')
+  f.type = f.type === 'password' ? 'text' : 'password'
+}
+</script>
+
+</body>
+</html>
